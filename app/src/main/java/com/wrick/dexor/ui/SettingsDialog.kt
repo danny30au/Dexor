@@ -13,7 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -59,7 +59,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(DexorDimensions.minTouchTarget)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = Color.White
                         )
@@ -436,7 +436,7 @@ private fun PrivacySafetyCard() {
                 lineHeight = 20.sp
             )
 
-            Divider(color = Color(0xFF1A2130), thickness = 0.8.dp)
+            HorizontalDivider(color = Color(0xFF1A2130), thickness = 0.8.dp)
 
             Text(
                 text = "System Safety Assurance",
@@ -494,10 +494,10 @@ private fun CreditsLegalCard(
                 )
             }
 
-            Divider(color = Color(0xFF1A2130), thickness = 0.8.dp)
+            HorizontalDivider(color = Color(0xFF1A2130), thickness = 0.8.dp)
 
             MinimalInfoRow(label = "License", value = "MIT License")
-            Divider(color = Color(0xFF1A2130), thickness = 0.8.dp)
+            HorizontalDivider(color = Color(0xFF1A2130), thickness = 0.8.dp)
 
             Text(
                 text = "Third-Party Libraries",

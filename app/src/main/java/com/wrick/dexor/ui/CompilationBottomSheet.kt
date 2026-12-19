@@ -35,7 +35,7 @@ fun CompilationBottomSheet(
                 color = Color.White,
                 modifier = Modifier.padding(16.dp)
             )
-            Divider(color = Color(0xFF1E2430))
+            HorizontalDivider(color = Color(0xFF1E2430))
 
             COMPILE_MODES.forEach { mode ->
                 Surface(

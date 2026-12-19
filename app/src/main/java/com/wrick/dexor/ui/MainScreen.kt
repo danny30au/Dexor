@@ -226,7 +226,7 @@ fun MainScreen(
                     Text(progress.packageName, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
-                        progress = progress.current.toFloat() / progress.total.toFloat(),
+                        progress = { progress.current.toFloat() / progress.total.toFloat() },
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF2196F3)
                     )
@@ -586,7 +586,7 @@ private fun SinglePaneList(
 
             HorizontalPager(
                 state = pagerState,
-                beyondBoundsPageCount = 1,
+                beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val listForPage = if (page == 0) userList else sysList
@@ -691,9 +691,10 @@ private fun TwoPaneLayout(
             )
         }
 
-        Divider(
+        VerticalDivider(
             color = Color(0xFF1E2430),
-            modifier = Modifier.fillMaxHeight().width(1.dp)
+            thickness = 1.dp,
+            modifier = Modifier.fillMaxHeight()
         )
 
         Box(modifier = Modifier.weight(1.2f).fillMaxHeight()) {

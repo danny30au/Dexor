@@ -9,7 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -190,7 +190,7 @@ fun AppDetailScreen(
                             onClick = onBack,
                             modifier = Modifier.size(DexorDimensions.minTouchTarget)
                         ) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     }
                 },
@@ -388,7 +388,7 @@ fun AppDetailScreen(
                     }
 
                     Spacer(Modifier.height(DexorDimensions.spaceMedium))
-                    Divider(color = Color(0xFF1E2430))
+                    HorizontalDivider(color = Color(0xFF1E2430))
                     Spacer(Modifier.height(DexorDimensions.spaceMedium))
 
                     // Live Metrics Badges: DEX Filter & Trigger Reason
