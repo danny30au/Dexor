@@ -21,6 +21,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
       - name: Generate ephemeral release keystore
         run: |
@@ -42,21 +44,43 @@ jobs:
           ANDROID_KEY_ALIAS: dexor-release
           ANDROID_KEY_PASSWORD: dexor-ephemeral-pass
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug assembleRelease
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug assembleRelease
+          else
+            WRAPPER_PATH=$(find . -maxdepth 3 -name "gradlew" -print -quit)
+            if [ -n "$WRAPPER_PATH" ]; then
+              PROJECT_DIR=$(dirname "$WRAPPER_PATH")
+              echo "Found gradlew in $PROJECT_DIR"
+              cd "$PROJECT_DIR"
+              chmod +x ./gradlew
+              ./gradlew assembleDebug assembleRelease
+            else
+              SETTINGS_PATH=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -print -quit)
+              if [ -z "$SETTINGS_PATH" ]; then
+                echo "::error::Could not find gradlew or settings.gradle(.kts) in this repository."
+                ls -la
+                exit 1
+              fi
+              PROJECT_DIR=$(dirname "$SETTINGS_PATH")
+              echo "No gradlew found; running Gradle in $PROJECT_DIR"
+              cd "$PROJECT_DIR"
+              gradle assembleDebug assembleRelease
+            fi
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: dexor-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: "**/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: dexor-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: "**/build/outputs/apk/release/*.apk"
           if-no-files-found: error
 
       - name: Clean up keystore
