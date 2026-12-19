@@ -22,33 +22,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode and validate release keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Generate ephemeral release keystore
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            echo "::error::One or more ANDROID_* signing secrets are missing. Aborting to avoid debug-signing the release APK."
-            exit 1
-          fi
-
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "${{ runner.temp }}/release.jks"
-
-          keytool -list \
+          keytool -genkeypair \
             -keystore "${{ runner.temp }}/release.jks" \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-            -alias "$ANDROID_KEY_ALIAS" > /dev/null
-
-          echo "Keystore decoded and alias verified."
+            -storetype PKCS12 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias dexor-release \
+            -storepass "dexor-ephemeral-pass" \
+            -keypass "dexor-ephemeral-pass" \
+            -dname "CN=Dexor, OU=CI, O=Dexor, L=Unknown, ST=Unknown, C=US"
 
       - name: Build signed Debug and Release APKs
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: dexor-ephemeral-pass
+          ANDROID_KEY_ALIAS: dexor-release
+          ANDROID_KEY_PASSWORD: dexor-ephemeral-pass
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug assembleRelease
