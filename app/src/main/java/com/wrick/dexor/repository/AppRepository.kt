@@ -13,27 +13,52 @@ import com.wrick.dexor.shizuku.ShizukuHelper
 import com.wrick.dexor.ui.util.AppIconManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class AppRepository(
-    private val context: Context,
+    context: Context,
     private val appDao: AppDao
 ) {
+    private val appContext = context.applicationContext
+    private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dbMutex = Mutex()
+
+    data class CompileOutcome(
+        val status: String,
+        val reason: String,
+        val timestamp: Long
+    )
+
+    @Suppress("DEPRECATION")
+    private fun resolveInstallerPackage(pm: PackageManager, packageName: String): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(packageName).installingPackageName
+            } else {
+                pm.getInstallerPackageName(packageName)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
-     * High-speed parallel loading inspired by LibChecker:
+     * High-speed parallel loading:
      * - PM getInstalledPackages() and Shizuku bulk dexopt run concurrently via async/await.
-     * - In-memory processing splits package mapping over IO threads.
+     * - In-memory processing splits package mapping across IO threads.
      * - Preheats AppIconManager cache asynchronously off the main thread.
-     * - Instant cached response, background DB persistence.
+     * - Serialized background DB persistence and stale package pruning.
      */
     @Suppress("DEPRECATION")
     suspend fun getInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
-        val pm = context.packageManager
+        val pm = appContext.packageManager
 
-        // Step 1: Concurrently fetch packages, cached DB entities, and Shizuku bulk dexopt states
         val packagesDeferred = async { pm.getInstalledPackages(0) }
         val savedEntitiesDeferred = async { appDao.getAllApps().associateBy { it.packageName } }
         val dexoptMapDeferred = async {
@@ -50,8 +75,9 @@ class AppRepository(
         val shizukuReady = dexoptMap.isNotEmpty()
         val now = System.currentTimeMillis()
 
-        // Step 2: Process packages in parallel chunks
-        val chunkSize = (packages.size / 4).coerceAtLeast(20)
+        val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val chunkSize = (packages.size / workerCount).coerceAtLeast(25)
+
         val processedChunks = packages.chunked(chunkSize).map { chunk ->
             async {
                 val subList = ArrayList<AppInfo>(chunk.size)
@@ -63,9 +89,10 @@ class AppRepository(
                     val lastUpdate = pkg.lastUpdateTime
                     val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                     val saved = savedEntities[pkgName]
+                    val isUnchanged = saved != null && saved.lastUpdateTime == lastUpdate
 
-                    // Use cached label from SQLite if package has not been updated (bypasses 350+ Binder IPC calls)
-                    val name = if (saved != null && !saved.appName.isNullOrEmpty() && saved.lastUpdateTime == lastUpdate) {
+                    // Use cached label from SQLite if package has not been updated
+                    val name = if (isUnchanged && !saved!!.appName.isNullOrEmpty()) {
                         saved.appName
                     } else {
                         pm.getApplicationLabel(ai).toString()
@@ -74,21 +101,17 @@ class AppRepository(
                     val source = if (isSystem) {
                         InstallSource.SYSTEM
                     } else {
-                        val cachedSource = saved?.installSource?.let {
-                            try { InstallSource.valueOf(it) } catch (e: Exception) { null }
+                        val cachedSource = if (isUnchanged) {
+                            saved?.installSource?.let {
+                                try { InstallSource.valueOf(it) } catch (_: Exception) { null }
+                            }
+                        } else {
+                            null
                         }
                         if (cachedSource != null) {
                             cachedSource
                         } else {
-                            val installer = try {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    pm.getInstallSourceInfo(pkgName).installingPackageName
-                                } else {
-                                    @Suppress("DEPRECATION")
-                                    pm.getInstallerPackageName(pkgName)
-                                }
-                            } catch (e: Exception) { null }
-
+                            val installer = resolveInstallerPackage(pm, pkgName)
                             if (installer == "com.android.vending") InstallSource.GOOGLE_PLAY else InstallSource.USER
                         }
                     }
@@ -101,7 +124,7 @@ class AppRepository(
 
                     if (saved != null) {
                         if (saved.lastUpdateTime != lastUpdate) {
-                            AppIconManager.invalidatePackage(context, pkgName)
+                            AppIconManager.invalidatePackage(appContext, pkgName)
                         }
                         if (saved.lastKnownDexStatus != null && saved.lastKnownDexStatus != status && status != "N/A") {
                             statusChangeTimestamp = now
@@ -111,7 +134,6 @@ class AppRepository(
                     val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         pkg.longVersionCode
                     } else {
-                        @Suppress("DEPRECATION")
                         pkg.versionCode.toLong()
                     }
 
@@ -153,29 +175,48 @@ class AppRepository(
 
         val results = ArrayList<AppInfo>(packages.size)
         val entitiesToSave = ArrayList<AppEntity>(packages.size)
+        val activePackages = HashSet<String>(packages.size)
         for (pair in processedChunks) {
             results.addAll(pair.first)
             entitiesToSave.addAll(pair.second)
-        }
-
-        // Persist to Room in background without blocking UI list return
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                appDao.insertApps(entitiesToSave)
-            } catch (e: Exception) {
-                // Ignore background save errors
+            for (item in pair.first) {
+                activePackages.add(item.packageName)
             }
         }
+
+        val stalePackages = savedEntities.keys.filter { it !in activePackages }
+
+        // Persist and prune in serialized background job without blocking UI return
+        dbScope.launch {
+            dbMutex.withLock {
+                try {
+                    appDao.insertApps(entitiesToSave)
+                    if (stalePackages.isNotEmpty()) {
+                        stalePackages.chunked(500).forEach { chunk ->
+                            appDao.deleteByPackageNames(chunk)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Ignore background cache persistence errors
+                }
+            }
+        }
+
         val sortedResults = results.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
-        // Cooperatively preheat missing icons to on-device disk storage in background
-        AppIconManager.preheatDiskCache(context, sortedResults.map { it.packageName })
+        // Precompute package list for background icon disk caching
+        val pkgNames = ArrayList<String>(sortedResults.size)
+        for (app in sortedResults) {
+            pkgNames.add(app.packageName)
+        }
+        AppIconManager.preheatDiskCache(appContext, pkgNames)
 
         sortedResults
     }
 
     /**
-     * Query fresh details for a single package immediately after compilation or when opened.
+     * Query fresh dexopt details for a single package when opened in detail view.
+     * Preserves lastCompilationTimestamp accurately (only updates statusChangeTimestamp if status changed).
      */
     suspend fun getFreshAppInfo(app: AppInfo): AppInfo = withContext(Dispatchers.IO) {
         val state = DexManager.getDexoptState(app.packageName)
@@ -185,65 +226,55 @@ class AppRepository(
         val newReason = state?.reason ?: app.dexReason
         val changed = newStatus != app.dexStatus
 
-        val pm = context.packageManager
-        val realSource = if (app.source != InstallSource.USER) {
-            app.source
-        } else {
-            val installer = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    pm.getInstallSourceInfo(app.packageName).installingPackageName
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getInstallerPackageName(app.packageName)
-                }
-            } catch (e: Exception) { null }
-            if (installer == "com.android.vending") InstallSource.GOOGLE_PLAY else InstallSource.USER
-        }
-
-        val entity = appDao.getAppByPackageName(app.packageName)
-        if (entity != null) {
-            appDao.insertApp(
-                entity.copy(
-                    lastKnownDexStatus = newStatus,
-                    lastKnownDexReason = newReason,
-                    lastCompilationTimestamp = now,
-                    statusChangeTimestamp = if (changed) now else entity.statusChangeTimestamp,
-                    installSource = realSource.name
+        dbMutex.withLock {
+            val entity = appDao.getAppByPackageName(app.packageName)
+            if (entity != null && (entity.lastKnownDexStatus != newStatus || entity.lastKnownDexReason != newReason)) {
+                appDao.insertApp(
+                    entity.copy(
+                        lastKnownDexStatus = newStatus,
+                        lastKnownDexReason = newReason,
+                        statusChangeTimestamp = if (changed) now else entity.statusChangeTimestamp
+                    )
                 )
-            )
+            }
         }
 
         app.copy(
-            source = realSource,
             dexStatus = newStatus,
             dexReason = newReason,
-            lastCompilationTime = now,
             lastStatusChangeTime = if (changed) now else app.lastStatusChangeTime
         )
     }
 
     /**
-     * Executes compiler mode via Shizuku shell broker.
+     * Executes compiler mode via Shizuku and returns the refreshed dexopt state directly
+     * so callers avoid redundant second queries.
      */
-    suspend fun compileApp(packageName: String, mode: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun compileApp(packageName: String, mode: String): Result<CompileOutcome> = withContext(Dispatchers.IO) {
         val result = DexManager.compilePackage(packageName, mode)
         if (result.isSuccess) {
             val now = System.currentTimeMillis()
             val state = DexManager.getDexoptState(packageName)
-            val entity = appDao.getAppByPackageName(packageName)
-            if (entity != null) {
-                appDao.insertApp(
-                    entity.copy(
-                        lastKnownDexStatus = state?.status ?: mode,
-                        lastKnownDexReason = state?.reason ?: "cmdline",
-                        lastCompilationTimestamp = now
+            val newStatus = state?.status ?: mode
+            val newReason = state?.reason ?: "cmdline"
+
+            dbMutex.withLock {
+                val entity = appDao.getAppByPackageName(packageName)
+                if (entity != null) {
+                    val changed = entity.lastKnownDexStatus != newStatus
+                    appDao.insertApp(
+                        entity.copy(
+                            lastKnownDexStatus = newStatus,
+                            lastKnownDexReason = newReason,
+                            lastCompilationTimestamp = now,
+                            statusChangeTimestamp = if (changed) now else entity.statusChangeTimestamp
+                        )
                     )
-                )
+                }
             }
-            Result.success(Unit)
+            Result.success(CompileOutcome(newStatus, newReason, now))
         } else {
             Result.failure(result.exceptionOrNull() ?: Exception("Failed to optimize $packageName. Check Shizuku permissions."))
         }
     }
 }
-

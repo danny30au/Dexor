@@ -1,6 +1,5 @@
-﻿package com.wrick.dexor.ui
+package com.wrick.dexor.ui
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -19,14 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
 import com.wrick.dexor.model.COMPILE_MODES
@@ -35,10 +33,9 @@ import com.wrick.dexor.ui.theme.DexorCodeFont
 import com.wrick.dexor.ui.theme.DexorDimensions
 import com.wrick.dexor.ui.util.AppIconImageLoader
 import com.wrick.dexor.ui.util.AppIconKey
-import coil.compose.AsyncImage
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,16 +46,15 @@ fun AppDetailScreen(
     onRequestPermission: () -> Unit = {},
     onBack: () -> Unit,
     onCompile: (String) -> Unit,
-    showBackButton: Boolean = true
+    showBackButton: Boolean = true,
+    snackbarHostState: SnackbarHostState? = null
 ) {
-    // Intercept back navigation so back gesture always takes the user back to the list
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = showBackButton, onBack = onBack)
 
     val context = LocalContext.current
-    var selectedModeId by remember { mutableStateOf("space") }
+    var selectedModeId by remember(app.packageName) { mutableStateOf("space") }
     var showFilterDialog by remember { mutableStateOf(false) }
 
-    // Centered popup dialog with clean contained layout and fixed Cancel button padding
     if (showFilterDialog) {
         Dialog(
             onDismissRequest = { showFilterDialog = false },
@@ -149,7 +145,6 @@ fun AppDetailScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Cancel button fully aligned and inside dialog bounds
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
@@ -206,6 +201,11 @@ fun AppDetailScreen(
                 )
             )
         },
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        },
         bottomBar = {
             Surface(
                 color = Color(0xFF131720),
@@ -219,7 +219,6 @@ fun AppDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Only bottom-left compiler filter option kept
                     Surface(
                         onClick = { showFilterDialog = true },
                         color = Color(0xFF1A2130),
@@ -323,7 +322,9 @@ fun AppDetailScreen(
                             modifier = Modifier.size(DexorDimensions.appIconSizeDetail)
                         ) {
                             AsyncImage(
-                                model = remember(app.packageName) { AppIconKey(app.packageName) },
+                                model = remember(app.packageName, app.lastUpdateTime) {
+                                    AppIconKey(app.packageName, app.lastUpdateTime)
+                                },
                                 contentDescription = null,
                                 imageLoader = AppIconImageLoader.get(context),
                                 modifier = Modifier.fillMaxSize()
@@ -489,17 +490,15 @@ private fun SpecRow(label: String, value: String, isMonospace: Boolean = false) 
         Text(
             text = value,
             style = if (isMonospace) MaterialTheme.typography.bodySmall.copy(fontFamily = DexorCodeFont)
-                    else MaterialTheme.typography.bodyMedium,
+            else MaterialTheme.typography.bodyMedium,
             color = Color(0xFFECEFF1)
         )
     }
 }
 
-private val detailDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+private val detailDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 
 private fun formatDetailTime(ts: Long): String {
-    return synchronized(detailDateFormat) {
-        detailDateFormat.format(Date(ts))
-    }
+    return detailDateFormatter.format(Instant.ofEpochMilli(ts))
 }
-

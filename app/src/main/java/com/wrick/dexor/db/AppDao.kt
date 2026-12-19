@@ -1,4 +1,4 @@
-﻿package com.wrick.dexor.db
+package com.wrick.dexor.db
 
 import androidx.room.Dao
 import androidx.room.Insert
@@ -18,5 +18,7 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertApps(apps: List<AppEntity>)
-}
 
+    @Query("DELETE FROM apps WHERE packageName IN (:packageNames)")
+    suspend fun deleteByPackageNames(packageNames: List<String>)
+}

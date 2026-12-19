@@ -2,6 +2,9 @@ package com.wrick.dexor.shizuku
 
 import android.content.pm.PackageManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
@@ -12,7 +15,7 @@ object ShizukuHelper {
     fun isShizukuAvailable(): Boolean {
         return try {
             Shizuku.pingBinder()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -21,7 +24,7 @@ object ShizukuHelper {
         return try {
             if (!isShizukuAvailable()) return false
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -45,12 +48,16 @@ object ShizukuHelper {
         ).apply { isAccessible = true }
     }
 
+    private fun startProcess(args: Array<String>): Process {
+        return newProcessMethod.invoke(null, args, null, null) as Process
+    }
+
     /**
-     * Execute a shell command via Shizuku's private newProcess API.
-     * Uses reflection since newProcess is private in Shizuku API 13.x.
-     * Returns Result<String> with stdout on success or exception on failure.
+     * Executes an argument array directly via Shizuku without spawning an extra `sh -c` shell.
+     * Drains stdout and stderr concurrently to prevent pipe-buffer deadlocks and cleans up on cancellation.
      */
-    suspend fun exec(command: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun execArgs(vararg args: String): Result<String> = withContext(Dispatchers.IO) {
+        var process: Process? = null
         try {
             if (!isShizukuAvailable()) {
                 return@withContext Result.failure(IllegalStateException("Shizuku not running"))
@@ -59,41 +66,92 @@ object ShizukuHelper {
                 return@withContext Result.failure(SecurityException("Shizuku permission not granted"))
             }
 
-            val process = newProcessMethod.invoke(
-                null,
-                arrayOf("sh", "-c", command),
-                null,
-                null
-            ) as Process
+            val proc = startProcess(arrayOf(*args))
+            process = proc
 
-            // Read stdout
-            val stdout = BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
-                val sb = StringBuilder()
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    sb.append(line).append("\n")
+            coroutineScope {
+                val stderrDeferred = async {
+                    BufferedReader(InputStreamReader(proc.errorStream)).use { it.readText() }
                 }
-                sb.toString()
-            }
+                val stdout = BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                    val sb = StringBuilder()
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        ensureActive()
+                        sb.append(line).append('\n')
+                    }
+                    sb.toString()
+                }
+                val stderr = stderrDeferred.await()
+                val exitCode = proc.waitFor()
 
-            process.waitFor()
-            val exitCode = process.exitValue()
-
-            if (exitCode == 0 || stdout.isNotEmpty()) {
-                Result.success(stdout)
-            } else {
-                // Read stderr for error info
-                val stderr = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
-                Result.failure(Exception("Exit $exitCode: $stderr"))
+                if (exitCode == 0) {
+                    Result.success(stdout)
+                } else {
+                    val detail = stderr.ifBlank { stdout }.trim().ifEmpty { "Exit $exitCode" }
+                    Result.failure(Exception("Exit $exitCode: $detail"))
+                }
             }
         } catch (e: java.lang.reflect.InvocationTargetException) {
-            // Unwrap the actual exception from reflection
             val cause = e.cause ?: e
-            cause.printStackTrace()
             Result.failure(cause)
         } catch (e: Exception) {
-            e.printStackTrace()
             Result.failure(e)
+        } finally {
+            process?.destroy()
+        }
+    }
+
+    /**
+     * Executes a shell command via `sh -c`. Prefer [execArgs] when shell features (pipes) are not needed.
+     */
+    suspend fun exec(command: String): Result<String> = execArgs("sh", "-c", command)
+
+    /**
+     * Streams stdout line-by-line directly from the process without buffering megabytes of text in memory.
+     */
+    suspend fun execLines(
+        vararg args: String,
+        onLine: (String) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        var process: Process? = null
+        try {
+            if (!isShizukuAvailable()) {
+                return@withContext Result.failure(IllegalStateException("Shizuku not running"))
+            }
+            if (!hasPermission()) {
+                return@withContext Result.failure(SecurityException("Shizuku permission not granted"))
+            }
+
+            val proc = startProcess(arrayOf(*args))
+            process = proc
+
+            coroutineScope {
+                val stderrDeferred = async {
+                    BufferedReader(InputStreamReader(proc.errorStream)).use { it.readText() }
+                }
+                BufferedReader(InputStreamReader(proc.inputStream), 16 * 1024).use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        ensureActive()
+                        onLine(line!!)
+                    }
+                }
+                val stderr = stderrDeferred.await()
+                val exitCode = proc.waitFor()
+
+                if (exitCode == 0) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(Exception("Exit $exitCode: ${stderr.trim()}"))
+                }
+            }
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            Result.failure(e.cause ?: e)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            process?.destroy()
         }
     }
 
@@ -102,4 +160,3 @@ object ShizukuHelper {
         return exec(command).getOrDefault("")
     }
 }
-

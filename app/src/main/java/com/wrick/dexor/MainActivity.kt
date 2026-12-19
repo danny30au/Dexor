@@ -17,6 +17,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.wrick.dexor.model.ShizukuState
 import com.wrick.dexor.ui.MainScreen
 import com.wrick.dexor.ui.theme.createDexorTypography
 import com.wrick.dexor.viewmodel.MainViewModel
@@ -27,8 +28,9 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
     private val onBinderReceived = Shizuku.OnBinderReceivedListener {
+        val needsRefresh = vm.shizukuState.value != ShizukuState.READY
         vm.refreshShizukuState()
-        vm.loadApps(forceRefresh = false)
+        vm.loadApps(forceRefresh = needsRefresh)
     }
 
     private val onBinderDead = Shizuku.OnBinderDeadListener {
@@ -94,4 +96,3 @@ class MainActivity : ComponentActivity() {
         Shizuku.removeRequestPermissionResultListener(onPermissionResult)
     }
 }
-

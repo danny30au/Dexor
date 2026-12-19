@@ -12,24 +12,28 @@ import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.key.Keyer
-import coil.memory.MemoryCache
 import coil.request.Options
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
-data class AppIconKey(val packageName: String)
+data class AppIconKey(
+    val packageName: String,
+    val lastUpdateTime: Long = 0L
+)
 
 class AppIconFetcher(
     private val data: AppIconKey,
     private val options: Options
 ) : Fetcher {
     override suspend fun fetch(): FetchResult {
-        val context = options.context
+        val context = options.context.applicationContext
         val cacheDir = AppIconManager.getDiskCacheDir(context)
         val cachedFile = File(cacheDir, "${data.packageName}.png")
 
@@ -45,23 +49,17 @@ class AppIconFetcher(
             }
         }
 
-        // 2. Cache miss: extract from PackageManager and write to on-device disk cache
+        // 2. Cache miss: extract from PackageManager and atomically write to on-device disk cache
         val pm = context.packageManager
         val drawable: Drawable = try {
             pm.getApplicationIcon(data.packageName)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             pm.defaultActivityIcon
         }
 
         val bitmap = AppIconManager.drawableToBitmap(drawable)
         if (bitmap != null) {
-            try {
-                FileOutputStream(cachedFile).use { out ->
-                    AppIconManager.compressIcon(bitmap, out)
-                }
-            } catch (e: Exception) {
-                // Ignore write failures
-            }
+            AppIconManager.writeIconAtomically(cachedFile, bitmap)
             return DrawableResult(
                 drawable = BitmapDrawable(context.resources, bitmap),
                 isSampled = false,
@@ -85,7 +83,7 @@ class AppIconFetcher(
 
 class AppIconKeyer : Keyer<AppIconKey> {
     override fun key(data: AppIconKey, options: Options): String {
-        return "appicon_${data.packageName}"
+        return "appicon_${data.packageName}_${data.lastUpdateTime}"
     }
 }
 
@@ -94,18 +92,24 @@ object AppIconImageLoader {
 }
 
 /**
- * LibChecker-style asynchronous icon loader with on-device flash disk caching.
- * Uses exact hardware-scaled bitmap dimensions (96x96 px)
+ * Asynchronous icon loader with on-device flash disk caching.
+ * Uses exact hardware-scaled bitmap dimensions (96x96 px) and atomic disk writes
  * for lag-free flings from top to bottom.
  */
 object AppIconManager {
-    private var preheatJob: kotlinx.coroutines.Job? = null
+    private val preheatScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var preheatJob: Job? = null
+
+    @Volatile
+    private var cachedDir: File? = null
 
     fun getDiskCacheDir(context: Context): File {
-        val dir = File(context.filesDir, "app_icons")
+        cachedDir?.let { if (it.exists()) return it }
+        val dir = File(context.applicationContext.filesDir, "app_icons")
         if (!dir.exists()) {
             dir.mkdirs()
         }
+        cachedDir = dir
         return dir
     }
 
@@ -115,7 +119,21 @@ object AppIconManager {
             if (file.exists()) {
                 file.delete()
             }
-        } catch (e: Exception) { /* ignore */ }
+        } catch (_: Exception) { /* ignore */ }
+    }
+
+    fun writeIconAtomically(targetFile: File, bitmap: Bitmap) {
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.${Thread.currentThread().id}.tmp")
+        try {
+            FileOutputStream(tempFile).use { out ->
+                compressIcon(bitmap, out)
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.delete()
+            }
+        } catch (_: Exception) {
+            tempFile.delete()
+        }
     }
 
     fun compressIcon(bitmap: Bitmap, out: java.io.OutputStream) {
@@ -134,27 +152,31 @@ object AppIconManager {
      * Cancels any prior preheat job to prevent concurrent work.
      */
     fun preheatDiskCache(context: Context, packages: List<String>) {
-        val cacheDir = getDiskCacheDir(context)
+        val appContext = context.applicationContext
+        val cacheDir = getDiskCacheDir(appContext)
         preheatJob?.cancel()
-        preheatJob = CoroutineScope(Dispatchers.IO).launch {
-            // Defer preheating until after initial launch animations and list rendering complete
+        preheatJob = preheatScope.launch {
             delay(1500)
-            val pm = context.packageManager
+            val pm = appContext.packageManager
             for (pkg in packages) {
+                ensureActive()
                 val file = File(cacheDir, "$pkg.png")
                 if (file.exists() && file.length() > 0) continue
                 try {
                     val drawable = pm.getApplicationIcon(pkg)
+                    val srcBitmap = (drawable as? BitmapDrawable)?.bitmap
                     val bitmap = drawableToBitmap(drawable)
                     if (bitmap != null) {
-                        FileOutputStream(file).use { out ->
-                            compressIcon(bitmap, out)
+                        writeIconAtomically(file, bitmap)
+                        // Only recycle newly allocated bitmaps, never system-owned BitmapDrawable bitmaps
+                        if (bitmap !== srcBitmap && !bitmap.isRecycled) {
+                            bitmap.recycle()
                         }
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     // Ignore individual icon load errors
                 }
-                delay(25)
+                delay(10)
             }
         }
     }
@@ -173,7 +195,7 @@ object AppIconManager {
             } else {
                 try {
                     Bitmap.createScaledBitmap(src, targetSize, targetSize, true)
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     src
                 }
             }
@@ -185,9 +207,8 @@ object AppIconManager {
             drawable.setBounds(0, 0, targetSize, targetSize)
             drawable.draw(canvas)
             bitmap
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 }
-

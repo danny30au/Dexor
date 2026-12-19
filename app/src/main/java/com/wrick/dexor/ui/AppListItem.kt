@@ -1,6 +1,5 @@
 package com.wrick.dexor.ui
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,19 +14,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
 import com.wrick.dexor.model.InstallSource
 import com.wrick.dexor.ui.theme.DexorCodeFont
 import com.wrick.dexor.ui.theme.DexorDimensions
 import com.wrick.dexor.ui.util.AppIconKey
-import coil.compose.AsyncImage
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -71,9 +68,11 @@ fun AppListItem(
             )
         }
 
-        // Original Uncropped App Icon with soft rounded corners (LibChecker style via Coil)
+        // Original Uncropped App Icon with soft rounded corners
         AsyncImage(
-            model = remember(app.packageName) { AppIconKey(app.packageName) },
+            model = remember(app.packageName, app.lastUpdateTime) {
+                AppIconKey(app.packageName, app.lastUpdateTime)
+            },
             contentDescription = null,
             modifier = Modifier
                 .size(DexorDimensions.appIconSizeList)
@@ -104,7 +103,7 @@ fun AppListItem(
 
             Spacer(modifier = Modifier.height(DexorDimensions.spaceSmall))
 
-            // Row 3: Status badges with 48dp touch targets
+            // Row 3: Status badges
             Row(
                 horizontalArrangement = Arrangement.spacedBy(DexorDimensions.spaceSmall),
                 verticalAlignment = Alignment.CenterVertically
@@ -171,4 +170,3 @@ private fun sourceColor(s: InstallSource) = when (s) {
     InstallSource.GOOGLE_PLAY -> Color(0xFF1B5E20)
     InstallSource.USER -> Color(0xFF0D47A1)
 }
-

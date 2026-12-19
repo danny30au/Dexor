@@ -22,6 +22,14 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class BatchProgress(
+    val current: Int,
+    val total: Int,
+    val packageName: String,
+    val mode: String
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: AppRepository
@@ -54,7 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val q = query.trim()
             apps.filter { app ->
                 app.name.contains(q, ignoreCase = true) ||
-                app.packageName.contains(q, ignoreCase = true)
+                    app.packageName.contains(q, ignoreCase = true)
             }
         }
         val comparator = when (sort) {
@@ -82,20 +90,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 user.add(app)
             }
         }
-        Triple<List<AppInfo>, List<AppInfo>, List<AppInfo>>(sorted, user, system)
+        Pair<List<AppInfo>, List<AppInfo>>(user, system)
     }.flowOn(Dispatchers.Default).stateIn(
         viewModelScope,
         SharingStarted.Lazily,
-        Triple(emptyList(), emptyList(), emptyList())
+        Pair(emptyList(), emptyList())
     )
 
-    val sortedSearchedApps: StateFlow<List<AppInfo>> = _appLists.map { it.first }
+    val userApps: StateFlow<List<AppInfo>> = _appLists.map { it.first }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val userApps: StateFlow<List<AppInfo>> = _appLists.map { it.second }
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-
-    val systemApps: StateFlow<List<AppInfo>> = _appLists.map { it.third }
+    val systemApps: StateFlow<List<AppInfo>> = _appLists.map { it.second }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     // --- UI state ---
@@ -111,8 +116,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSelectionMode = MutableStateFlow(false)
     val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
 
-    private val _batchProgress = MutableStateFlow<Triple<Int, Int, String>?>(null)
-    val batchProgress: StateFlow<Triple<Int, Int, String>?> = _batchProgress.asStateFlow()
+    private val _batchProgress = MutableStateFlow<BatchProgress?>(null)
+    val batchProgress: StateFlow<BatchProgress?> = _batchProgress.asStateFlow()
 
     private val _snackMessage = MutableStateFlow<String?>(null)
     val snackMessage: StateFlow<String?> = _snackMessage.asStateFlow()
@@ -159,14 +164,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Actions ---
 
+    private fun resolveShizukuState(): ShizukuState {
+        return when {
+            !ShizukuHelper.isShizukuAvailable() -> ShizukuState.NOT_RUNNING
+            !ShizukuHelper.hasPermission() -> ShizukuState.NO_PERMISSION
+            else -> ShizukuState.READY
+        }
+    }
+
     fun refreshShizukuState() {
         viewModelScope.launch(Dispatchers.IO) {
-            val state = when {
-                !ShizukuHelper.isShizukuAvailable() -> ShizukuState.NOT_RUNNING
-                !ShizukuHelper.hasPermission() -> ShizukuState.NO_PERMISSION
-                else -> ShizukuState.READY
-            }
-            _shizukuState.value = state
+            _shizukuState.value = resolveShizukuState()
         }
     }
 
@@ -181,11 +189,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var loadJob: Job? = null
 
     fun loadApps(forceRefresh: Boolean = false) {
-        if (loadJob?.isActive == true && !forceRefresh) return
+        if (!forceRefresh && (loadJob?.isActive == true || _allApps.value.isNotEmpty())) return
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _isLoading.value = true
-            refreshShizukuState()
+            _shizukuState.value = withContext(Dispatchers.IO) { resolveShizukuState() }
             try {
                 _allApps.value = repository.getInstalledApps()
             } catch (e: Exception) {
@@ -200,7 +208,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _isLoading.value = true
-            refreshShizukuState()
+            _shizukuState.value = withContext(Dispatchers.IO) { resolveShizukuState() }
             try {
                 val apps = repository.getInstalledApps()
                 _allApps.value = apps
@@ -214,11 +222,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateAppInList(updatedApp: AppInfo) {
-        val current = _allApps.value.toMutableList()
+        val current = _allApps.value
         val idx = current.indexOfFirst { it.packageName == updatedApp.packageName }
         if (idx != -1) {
-            current[idx] = updatedApp
-            _allApps.value = current
+            val mutable = current.toMutableList()
+            mutable[idx] = updatedApp
+            _allApps.value = mutable
+        }
+    }
+
+    private fun applyBatchUpdatesInMemory(updates: Map<String, AppRepository.CompileOutcome>) {
+        if (updates.isEmpty()) return
+        val current = _allApps.value
+        val updated = current.map { app ->
+            val outcome = updates[app.packageName]
+            if (outcome != null) {
+                val changed = app.dexStatus != outcome.status
+                app.copy(
+                    dexStatus = outcome.status,
+                    dexReason = outcome.reason,
+                    lastCompilationTime = outcome.timestamp,
+                    lastStatusChangeTime = if (changed) outcome.timestamp else app.lastStatusChangeTime
+                )
+            } else {
+                app
+            }
+        }
+        _allApps.value = updated
+        _detailApp.value?.let { detail ->
+            updates[detail.packageName]?.let { outcome ->
+                val changed = detail.dexStatus != outcome.status
+                _detailApp.value = detail.copy(
+                    dexStatus = outcome.status,
+                    dexReason = outcome.reason,
+                    lastCompilationTime = outcome.timestamp,
+                    lastStatusChangeTime = if (changed) outcome.timestamp else detail.lastStatusChangeTime
+                )
+            }
         }
     }
 
@@ -230,7 +270,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAppSelection(pkg: String) {
         val cur = _selectedApps.value.toMutableSet()
-        if (cur.contains(pkg)) cur.remove(pkg) else cur.add(pkg)
+        if (!cur.add(pkg)) cur.remove(pkg)
         _selectedApps.value = cur
         if (cur.isEmpty()) _isSelectionMode.value = false
     }
@@ -240,59 +280,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Compilation ---
     fun compileApp(packageName: String, mode: String) {
-        if (!ShizukuHelper.isShizukuAvailable() || !ShizukuHelper.hasPermission()) {
-            _snackMessage.value = "Shizuku permission required to apply mode"
-            _showSettingsDialog.value = true
-            return
-        }
+        if (_isCompilingDetail.value) return
 
         viewModelScope.launch {
-            _isCompilingDetail.value = true
-            _snackMessage.value = "Optimizing $packageName ($mode)..."
-            val result = repository.compileApp(packageName, mode)
-
-            val target = _allApps.value.find { it.packageName == packageName }
-            if (target != null) {
-                val freshApp = repository.getFreshAppInfo(target)
-                updateAppInList(freshApp)
-                if (_detailApp.value?.packageName == packageName) {
-                    _detailApp.value = freshApp
-                }
+            val state = withContext(Dispatchers.IO) { resolveShizukuState() }
+            _shizukuState.value = state
+            if (state != ShizukuState.READY) {
+                _snackMessage.value = "Shizuku permission required to apply mode"
+                _showSettingsDialog.value = true
+                return@launch
             }
 
-            _snackMessage.value = result.fold(
-                onSuccess = { "$packageName optimized ($mode)" },
-                onFailure = { "Failed: ${it.message}" }
-            )
-            _isCompilingDetail.value = false
+            _isCompilingDetail.value = true
+            _snackMessage.value = "Optimizing $packageName ($mode)..."
+            try {
+                val result = repository.compileApp(packageName, mode)
+                result.onSuccess { outcome ->
+                    applyBatchUpdatesInMemory(mapOf(packageName to outcome))
+                    _snackMessage.value = "$packageName optimized ($mode)"
+                }.onFailure { err ->
+                    _snackMessage.value = "Failed: ${err.message}"
+                }
+            } finally {
+                _isCompilingDetail.value = false
+            }
         }
     }
 
     fun compileBatch(mode: String) {
-        if (!ShizukuHelper.isShizukuAvailable() || !ShizukuHelper.hasPermission()) {
-            _snackMessage.value = "Shizuku permission required to apply mode"
-            _showSettingsDialog.value = true
-            return
-        }
+        if (_batchProgress.value != null) return
+        val pkgs = _selectedApps.value.toList()
+        if (pkgs.isEmpty()) return
 
         viewModelScope.launch {
-            val pkgs = _selectedApps.value.toList()
-            if (pkgs.isEmpty()) return@launch
-            var ok = 0
-            var fail = 0
-
-            for ((i, pkg) in pkgs.withIndex()) {
-                _batchProgress.value = Triple(i + 1, pkgs.size, pkg)
-                val result = repository.compileApp(pkg, mode)
-                if (result.isSuccess) ok++ else fail++
+            val state = withContext(Dispatchers.IO) { resolveShizukuState() }
+            _shizukuState.value = state
+            if (state != ShizukuState.READY) {
+                _snackMessage.value = "Shizuku permission required to apply mode"
+                _showSettingsDialog.value = true
+                return@launch
             }
 
-            _batchProgress.value = null
+            var ok = 0
+            var fail = 0
+            val outcomes = HashMap<String, AppRepository.CompileOutcome>(pkgs.size)
+
+            try {
+                for ((i, pkg) in pkgs.withIndex()) {
+                    _batchProgress.value = BatchProgress(i + 1, pkgs.size, pkg, mode)
+                    val result = repository.compileApp(pkg, mode)
+                    result.onSuccess { outcome ->
+                        ok++
+                        outcomes[pkg] = outcome
+                    }.onFailure {
+                        fail++
+                    }
+                }
+            } finally {
+                _batchProgress.value = null
+            }
+
             _isSelectionMode.value = false
             _selectedApps.value = emptySet()
+            applyBatchUpdatesInMemory(outcomes)
             _snackMessage.value = "Batch complete: $ok optimized, $fail failed"
-            _allApps.value = repository.getInstalledApps()
         }
     }
 }
-

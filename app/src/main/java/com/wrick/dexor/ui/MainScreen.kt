@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -27,11 +25,9 @@ import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -42,7 +38,6 @@ import androidx.compose.ui.unit.sp
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
 import com.wrick.dexor.model.COMPILE_MODES
-import com.wrick.dexor.model.InstallSource
 import com.wrick.dexor.model.ShizukuState
 import com.wrick.dexor.model.SortMode
 import com.wrick.dexor.ui.theme.DexorDimensions
@@ -64,14 +59,10 @@ fun MainScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val snackMessage by viewModel.snackMessage.collectAsState()
 
-    // Persistent scroll state and pager state for User and System tabs
     val userListState = rememberLazyListState()
     val sysListState = rememberLazyListState()
-    // Hoisted at MainScreen level so tab selection is NEVER lost when navigating to/from detail screen
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    var detailOriginPage by rememberSaveable { mutableIntStateOf(0) }
 
-    // Single app detail state
     val detailApp by viewModel.detailApp.collectAsState()
     val isCompilingDetail by viewModel.isCompilingDetail.collectAsState()
     val showSettingsDialog by viewModel.showSettingsDialog.collectAsState()
@@ -94,32 +85,40 @@ fun MainScreen(
     }
 
     val isTwoPane = windowSizeClass != null &&
-            (windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded)
+        (windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded)
 
     if (isTwoPane) {
-        TwoPaneLayout(
-            viewModel = viewModel,
-            isLoading = isLoading,
-            isSelectionMode = isSelectionMode,
-            selectedApps = selectedApps,
-            detailApp = detailApp,
-            isCompilingDetail = isCompilingDetail,
-            shizukuState = shizukuState,
-            currentSort = currentSort,
-            searchQuery = searchQuery,
-            userListState = userListState,
-            sysListState = sysListState,
-            pagerState = pagerState,
-            showSearch = showSearch,
-            onToggleSearch = { showSearch = !showSearch },
-            showSortMenu = showSortMenu,
-            onToggleSortMenu = { showSortMenu = it },
-            onOpenBatch = { showBatchSheet = true },
-            showSettings = showSettingsDialog,
-            onCloseSettings = { viewModel.closeSettingsDialog() }
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            TwoPaneLayout(
+                viewModel = viewModel,
+                isLoading = isLoading,
+                isSelectionMode = isSelectionMode,
+                selectedApps = selectedApps,
+                detailApp = detailApp,
+                isCompilingDetail = isCompilingDetail,
+                shizukuState = shizukuState,
+                currentSort = currentSort,
+                searchQuery = searchQuery,
+                userListState = userListState,
+                sysListState = sysListState,
+                pagerState = pagerState,
+                showSearch = showSearch,
+                onToggleSearch = { showSearch = !showSearch },
+                showSortMenu = showSortMenu,
+                onToggleSortMenu = { showSortMenu = it },
+                onOpenBatch = { showBatchSheet = true },
+                showSettings = showSettingsDialog,
+                onCloseSettings = { viewModel.closeSettingsDialog() }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            )
+        }
     } else {
-        // Cache the active detail app reference so the outgoing exit transition always renders AppDetailScreen
         var activeDetailApp by remember { mutableStateOf(detailApp) }
         LaunchedEffect(detailApp) {
             if (detailApp != null) {
@@ -165,7 +164,8 @@ fun MainScreen(
                             onRequestPermission = { viewModel.requestShizukuPermission() },
                             onBack = { viewModel.closeAppDetail() },
                             onCompile = { mode -> viewModel.compileApp(appToShow.packageName, mode) },
-                            showBackButton = true
+                            showBackButton = true,
+                            snackbarHostState = snackbarHostState
                         )
                     }
                 }
@@ -181,15 +181,13 @@ fun MainScreen(
                         userListState = userListState,
                         sysListState = sysListState,
                         pagerState = pagerState,
-                        onOpenDetailWithOrigin = { app, originPage ->
-                            detailOriginPage = originPage
-                            viewModel.openAppDetail(app)
-                        },
+                        onOpenDetail = { app -> viewModel.openAppDetail(app) },
                         showSearch = showSearch,
                         onToggleSearch = { showSearch = !showSearch },
                         showSortMenu = showSortMenu,
                         onToggleSortMenu = { showSortMenu = it },
-                        onOpenBatch = { showBatchSheet = true }
+                        onOpenBatch = { showBatchSheet = true },
+                        snackbarHostState = snackbarHostState
                     )
                 }
             }
@@ -210,26 +208,25 @@ fun MainScreen(
     }
 
     // --- Batch progress dialog ---
-    if (batchProgress != null) {
-        val (current, total, pkg) = batchProgress!!
-        val modeEst = COMPILE_MODES.firstOrNull()?.estimatedSecondsPerApp ?: 15
-        val remaining = (total - current) * modeEst
+    batchProgress?.let { progress ->
+        val modeEst = COMPILE_MODES.find { it.id == progress.mode }?.estimatedSecondsPerApp ?: 15
+        val remaining = (progress.total - progress.current) * modeEst
 
         AlertDialog(
             onDismissRequest = { },
-            title = { Text("Batch Optimization in Progress", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("Batch Optimization (${progress.mode})", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column {
                     Text(
-                        "$current of $total completed",
+                        "${progress.current} of ${progress.total} completed",
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(pkg, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
+                    Text(progress.packageName, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
-                        progress = current.toFloat() / total.toFloat(),
+                        progress = progress.current.toFloat() / progress.total.toFloat(),
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF2196F3)
                     )
@@ -260,27 +257,39 @@ private fun SinglePaneList(
     userListState: LazyListState,
     sysListState: LazyListState,
     pagerState: PagerState,
-    onOpenDetailWithOrigin: (AppInfo, Int) -> Unit,
+    onOpenDetail: (AppInfo) -> Unit,
     showSearch: Boolean,
     onToggleSearch: () -> Unit,
     showSortMenu: Boolean,
     onToggleSortMenu: (Boolean) -> Unit,
-    onOpenBatch: () -> Unit
+    onOpenBatch: () -> Unit,
+    snackbarHostState: SnackbarHostState? = null
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "refreshAnim")
-    val refreshRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "refreshRotation"
-    )
+    BackHandler(enabled = isSelectionMode) {
+        viewModel.deselectAll()
+    }
+    BackHandler(enabled = !isSelectionMode && showSearch) {
+        viewModel.setSearchQuery("")
+        onToggleSearch()
+    }
+
+    val refreshRotation = if (isLoading) {
+        val infiniteTransition = rememberInfiniteTransition(label = "refreshAnim")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "refreshRotation"
+        ).value
+    } else {
+        0f
+    }
 
     val coroutineScope = rememberCoroutineScope()
 
-    // Precomputed sublists from ViewModel on Dispatchers.Default (zero in-composition filtering)
     val userList by viewModel.userApps.collectAsState()
     val sysList by viewModel.systemApps.collectAsState()
 
@@ -328,7 +337,6 @@ private fun SinglePaneList(
                             Icon(Icons.Default.Search, "Search")
                         }
 
-                        // Sort dropdown
                         Box {
                             IconButton(
                                 onClick = { onToggleSortMenu(true) },
@@ -345,7 +353,7 @@ private fun SinglePaneList(
                                 expanded = showSortMenu,
                                 onDismissRequest = { onToggleSortMenu(false) }
                             ) {
-                                SortMode.values().forEach { mode ->
+                                SortMode.entries.forEach { mode ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -367,7 +375,6 @@ private fun SinglePaneList(
                             }
                         }
 
-                        // Settings & App Info
                         IconButton(
                             onClick = { viewModel.openSettingsDialog() },
                             modifier = Modifier.size(DexorDimensions.minTouchTarget)
@@ -375,7 +382,6 @@ private fun SinglePaneList(
                             Icon(Icons.Default.Settings, contentDescription = "Settings & About")
                         }
 
-                        // Fast Scan Refresh with smooth rotating feedback
                         IconButton(
                             onClick = { viewModel.refreshApps() },
                             enabled = !isLoading,
@@ -385,7 +391,7 @@ private fun SinglePaneList(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh",
                                 modifier = Modifier.graphicsLayer {
-                                    rotationZ = if (isLoading) refreshRotation else 0f
+                                    rotationZ = refreshRotation
                                 },
                                 tint = if (isLoading) Color(0xFF90CAF9) else Color.White
                             )
@@ -409,6 +415,11 @@ private fun SinglePaneList(
                     actionIconContentColor = Color.White
                 )
             )
+        },
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
         },
         bottomBar = {
             if (isSelectionMode && selectedApps.isNotEmpty()) {
@@ -468,7 +479,6 @@ private fun SinglePaneList(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Material 3 Styled Shizuku Authorization Banner
             ShizukuBanner(
                 state = shizukuState,
                 onGrant = { viewModel.requestShizukuPermission() },
@@ -483,7 +493,6 @@ private fun SinglePaneList(
                 )
             }
 
-            // Search Bar
             AnimatedVisibility(visible = showSearch) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -511,7 +520,6 @@ private fun SinglePaneList(
                 )
             }
 
-            // Material Design 3 Style Rounded & Coloured Header for User & System
             Surface(
                 color = Color(0xFF0F1115),
                 modifier = Modifier.fillMaxWidth()
@@ -576,7 +584,6 @@ private fun SinglePaneList(
                 }
             }
 
-            // Horizontally Swipable Pager with 2 tabs: User (0) & System (1)
             HorizontalPager(
                 state = pagerState,
                 beyondBoundsPageCount = 1,
@@ -613,12 +620,12 @@ private fun SinglePaneList(
                                 app = app,
                                 isSelected = isSelected,
                                 isSelectionMode = isSelectionMode,
-                                onClick = remember(pkgName, isSelectionMode, page) {
+                                onClick = remember(app, isSelectionMode) {
                                     {
                                         if (isSelectionMode) {
                                             viewModel.toggleAppSelection(pkgName)
                                         } else {
-                                            onOpenDetailWithOrigin(app, page)
+                                            onOpenDetail(app)
                                         }
                                     }
                                 },
@@ -675,7 +682,7 @@ private fun TwoPaneLayout(
                 userListState = userListState,
                 sysListState = sysListState,
                 pagerState = pagerState,
-                onOpenDetailWithOrigin = { app, _ -> viewModel.openAppDetail(app) },
+                onOpenDetail = { app -> viewModel.openAppDetail(app) },
                 showSearch = showSearch,
                 onToggleSearch = onToggleSearch,
                 showSortMenu = showSortMenu,
@@ -737,7 +744,7 @@ fun ShizukuBanner(
         exit = fadeOut() + shrinkVertically()
     ) {
         when (state) {
-            ShizukuState.READY -> { /* clean minimal UI when ready */ }
+            ShizukuState.READY -> { }
             ShizukuState.NOT_RUNNING -> {
                 Surface(
                     color = Color(0xFF2D1214),
@@ -797,4 +804,3 @@ fun ShizukuBanner(
         }
     }
 }
-
