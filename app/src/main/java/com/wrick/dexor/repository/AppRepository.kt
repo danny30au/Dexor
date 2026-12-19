@@ -92,11 +92,8 @@ class AppRepository(
                     val isUnchanged = saved != null && saved.lastUpdateTime == lastUpdate
 
                     // Use cached label from SQLite if package has not been updated
-                    val name = if (isUnchanged && !saved!!.appName.isNullOrEmpty()) {
-                        saved.appName
-                    } else {
-                        pm.getApplicationLabel(ai).toString()
-                    }
+                    val name = saved?.appName?.takeIf { isUnchanged && it.isNotEmpty() }
+                        ?: pm.getApplicationLabel(ai).toString()
 
                     val source = if (isSystem) {
                         InstallSource.SYSTEM
