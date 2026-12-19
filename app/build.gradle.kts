@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.wrick.dexor"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.wrick.dexor"
