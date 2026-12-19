@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.wrick.dexor.db.AppDatabase
 import com.wrick.dexor.model.AppFilter
 import com.wrick.dexor.model.AppInfo
+import com.wrick.dexor.model.CompileModeId
 import com.wrick.dexor.model.InstallSource
+import com.wrick.dexor.model.PackageName
 import com.wrick.dexor.model.ShizukuState
 import com.wrick.dexor.model.SortMode
 import com.wrick.dexor.repository.AppRepository
@@ -27,8 +29,8 @@ import kotlinx.coroutines.withContext
 data class BatchProgress(
     val current: Int,
     val total: Int,
-    val packageName: String,
-    val mode: String
+    val packageName: PackageName,
+    val mode: CompileModeId
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,13 +64,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val q = query.trim()
             apps.filter { app ->
                 app.name.contains(q, ignoreCase = true) ||
-                    app.packageName.contains(q, ignoreCase = true)
+                    app.packageName.value.contains(q, ignoreCase = true)
             }
         }
         val comparator = when (sort) {
             SortMode.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             SortMode.DEX_STATUS -> compareBy<AppInfo> {
-                when (it.dexStatus.lowercase()) {
+                when (it.dexStatus.value.lowercase()) {
                     "speed", "speed-profile" -> 0
                     "everything" -> 1
                     "space" -> 2
@@ -110,8 +112,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _shizukuState = MutableStateFlow(ShizukuState.NOT_RUNNING)
     val shizukuState: StateFlow<ShizukuState> = _shizukuState.asStateFlow()
 
-    private val _selectedApps = MutableStateFlow<Set<String>>(emptySet())
-    val selectedApps: StateFlow<Set<String>> = _selectedApps.asStateFlow()
+    private val _selectedApps = MutableStateFlow<Set<PackageName>>(emptySet())
+    val selectedApps: StateFlow<Set<PackageName>> = _selectedApps.asStateFlow()
 
     private val _isSelectionMode = MutableStateFlow(false)
     val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
@@ -231,7 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun applyBatchUpdatesInMemory(updates: Map<String, AppRepository.CompileOutcome>) {
+    private fun applyBatchUpdatesInMemory(updates: Map<PackageName, AppRepository.CompileOutcome>) {
         if (updates.isEmpty()) return
         val current = _allApps.value
         val updated = current.map { app ->
@@ -268,18 +270,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!_isSelectionMode.value) _selectedApps.value = emptySet()
     }
 
-    fun toggleAppSelection(pkg: String) {
+    fun toggleAppSelection(pkg: PackageName) {
         val cur = _selectedApps.value.toMutableSet()
         if (!cur.add(pkg)) cur.remove(pkg)
         _selectedApps.value = cur
         if (cur.isEmpty()) _isSelectionMode.value = false
     }
 
-    fun selectAll(packages: Collection<String>) { _selectedApps.value = packages.toSet() }
+    fun selectAll(packages: Collection<PackageName>) { _selectedApps.value = packages.toSet() }
     fun deselectAll() { _selectedApps.value = emptySet(); _isSelectionMode.value = false }
 
     // --- Compilation ---
-    fun compileApp(packageName: String, mode: String) {
+    fun compileApp(packageName: PackageName, mode: CompileModeId) {
         if (_isCompilingDetail.value) return
 
         viewModelScope.launch {
@@ -307,7 +309,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun compileBatch(mode: String) {
+    fun compileBatch(mode: CompileModeId) {
         if (_batchProgress.value != null) return
         val pkgs = _selectedApps.value.toList()
         if (pkgs.isEmpty()) return
@@ -323,7 +325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             var ok = 0
             var fail = 0
-            val outcomes = HashMap<String, AppRepository.CompileOutcome>(pkgs.size)
+            val outcomes = HashMap<PackageName, AppRepository.CompileOutcome>(pkgs.size)
 
             try {
                 for ((i, pkg) in pkgs.withIndex()) {

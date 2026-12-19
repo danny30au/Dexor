@@ -20,11 +20,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import com.wrick.dexor.model.PackageName
 import java.io.File
 import java.io.FileOutputStream
 
 data class AppIconKey(
-    val packageName: String,
+    val packageName: PackageName,
     val lastUpdateTime: Long = 0L
 )
 
@@ -35,7 +36,7 @@ class AppIconFetcher(
     override suspend fun fetch(): FetchResult {
         val context = options.context.applicationContext
         val cacheDir = AppIconManager.getDiskCacheDir(context)
-        val cachedFile = File(cacheDir, "${data.packageName}.png")
+        val cachedFile = File(cacheDir, "${data.packageName.value}.png")
 
         // 1. Direct on-device flash storage hit (< 0.5ms, zero Binder IPC)
         if (cachedFile.exists() && cachedFile.length() > 0) {
@@ -52,7 +53,7 @@ class AppIconFetcher(
         // 2. Cache miss: extract from PackageManager and atomically write to on-device disk cache
         val pm = context.packageManager
         val drawable: Drawable = try {
-            pm.getApplicationIcon(data.packageName)
+            pm.getApplicationIcon(data.packageName.value)
         } catch (_: Exception) {
             pm.defaultActivityIcon
         }
@@ -83,7 +84,7 @@ class AppIconFetcher(
 
 class AppIconKeyer : Keyer<AppIconKey> {
     override fun key(data: AppIconKey, options: Options): String {
-        return "appicon_${data.packageName}_${data.lastUpdateTime}"
+        return "appicon_${data.packageName.value}_${data.lastUpdateTime}"
     }
 }
 

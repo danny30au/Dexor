@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
 import com.wrick.dexor.model.COMPILE_MODES
+import com.wrick.dexor.model.PackageName
 import com.wrick.dexor.model.ShizukuState
 import com.wrick.dexor.model.SortMode
 import com.wrick.dexor.ui.theme.DexorDimensions
@@ -223,7 +224,7 @@ fun MainScreen(
                         color = Color.White
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(progress.packageName, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
+                    Text(progress.packageName.value, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
                         progress = { progress.current.toFloat() / progress.total.toFloat() },
@@ -250,7 +251,7 @@ private fun SinglePaneList(
     viewModel: MainViewModel,
     isLoading: Boolean,
     isSelectionMode: Boolean,
-    selectedApps: Set<String>,
+    selectedApps: Set<PackageName>,
     shizukuState: ShizukuState,
     currentSort: SortMode,
     searchQuery: String,
@@ -611,7 +612,7 @@ private fun SinglePaneList(
                     ) {
                         items(
                             items = listForPage,
-                            key = { it.packageName },
+                            key = { it.packageName.value },
                             contentType = { "app_row" }
                         ) { app ->
                             val pkgName = app.packageName
@@ -652,7 +653,7 @@ private fun TwoPaneLayout(
     viewModel: MainViewModel,
     isLoading: Boolean,
     isSelectionMode: Boolean,
-    selectedApps: Set<String>,
+    selectedApps: Set<PackageName>,
     detailApp: AppInfo?,
     isCompilingDetail: Boolean,
     shizukuState: ShizukuState,

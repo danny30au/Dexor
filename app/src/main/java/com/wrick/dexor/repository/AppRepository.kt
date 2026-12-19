@@ -7,7 +7,11 @@ import android.os.Build
 import com.wrick.dexor.db.AppDao
 import com.wrick.dexor.db.AppEntity
 import com.wrick.dexor.model.AppInfo
+import com.wrick.dexor.model.CompileModeId
+import com.wrick.dexor.model.DexReason
+import com.wrick.dexor.model.DexStatus
 import com.wrick.dexor.model.InstallSource
+import com.wrick.dexor.model.PackageName
 import com.wrick.dexor.shizuku.DexManager
 import com.wrick.dexor.shizuku.ShizukuHelper
 import com.wrick.dexor.ui.util.AppIconManager
@@ -30,8 +34,8 @@ class AppRepository(
     private val dbMutex = Mutex()
 
     data class CompileOutcome(
-        val status: String,
-        val reason: String,
+        val status: DexStatus,
+        val reason: DexReason,
         val timestamp: Long
     )
 
@@ -86,6 +90,7 @@ class AppRepository(
                 for (pkg in chunk) {
                     val ai = pkg.applicationInfo ?: continue
                     val pkgName = pkg.packageName
+                    val typedPkgName = PackageName(pkgName)
                     val lastUpdate = pkg.lastUpdateTime
                     val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                     val saved = savedEntities[pkgName]
@@ -113,9 +118,17 @@ class AppRepository(
                         }
                     }
 
-                    val dexState = dexoptMap[pkgName]
-                    val status = dexState?.status ?: (if (shizukuReady) "unknown" else (saved?.lastKnownDexStatus ?: "N/A"))
-                    val reason = dexState?.reason ?: (if (shizukuReady) "unknown" else (saved?.lastKnownDexReason ?: "N/A"))
+                    val dexState = dexoptMap[typedPkgName]
+                    val status = dexState?.status ?: when {
+                        shizukuReady -> DexStatus.Unknown
+                        saved?.lastKnownDexStatus != null -> DexStatus(saved.lastKnownDexStatus)
+                        else -> DexStatus.NotAvailable
+                    }
+                    val reason = dexState?.reason ?: when {
+                        shizukuReady -> DexReason.Unknown
+                        saved?.lastKnownDexReason != null -> DexReason(saved.lastKnownDexReason)
+                        else -> DexReason.NotAvailable
+                    }
 
                     var statusChangeTimestamp = saved?.statusChangeTimestamp
 
@@ -123,7 +136,7 @@ class AppRepository(
                         if (saved.lastUpdateTime != lastUpdate) {
                             AppIconManager.invalidatePackage(appContext, pkgName)
                         }
-                        if (saved.lastKnownDexStatus != null && saved.lastKnownDexStatus != status && status != "N/A") {
+                        if (saved.lastKnownDexStatus != null && saved.lastKnownDexStatus != status.value && status != DexStatus.NotAvailable) {
                             statusChangeTimestamp = now
                         }
                     }
@@ -137,7 +150,7 @@ class AppRepository(
                     subList.add(
                         AppInfo(
                             name = name,
-                            packageName = pkgName,
+                            packageName = typedPkgName,
                             source = source,
                             dexStatus = status,
                             dexReason = reason,
@@ -156,8 +169,8 @@ class AppRepository(
                     subEntities.add(
                         AppEntity(
                             packageName = pkgName,
-                            lastKnownDexStatus = if (status != "N/A") status else saved?.lastKnownDexStatus,
-                            lastKnownDexReason = if (reason != "N/A") reason else saved?.lastKnownDexReason,
+                            lastKnownDexStatus = if (status != DexStatus.NotAvailable) status.value else saved?.lastKnownDexStatus,
+                            lastKnownDexReason = if (reason != DexReason.NotAvailable) reason.value else saved?.lastKnownDexReason,
                             lastUpdateTime = lastUpdate,
                             lastCompilationTimestamp = saved?.lastCompilationTimestamp,
                             statusChangeTimestamp = statusChangeTimestamp ?: saved?.statusChangeTimestamp,
@@ -177,7 +190,7 @@ class AppRepository(
             results.addAll(pair.first)
             entitiesToSave.addAll(pair.second)
             for (item in pair.first) {
-                activePackages.add(item.packageName)
+                activePackages.add(item.packageName.value)
             }
         }
 
@@ -204,7 +217,7 @@ class AppRepository(
         // Precompute package list for background icon disk caching
         val pkgNames = ArrayList<String>(sortedResults.size)
         for (app in sortedResults) {
-            pkgNames.add(app.packageName)
+            pkgNames.add(app.packageName.value)
         }
         AppIconManager.preheatDiskCache(appContext, pkgNames)
 
@@ -224,12 +237,12 @@ class AppRepository(
         val changed = newStatus != app.dexStatus
 
         dbMutex.withLock {
-            val entity = appDao.getAppByPackageName(app.packageName)
-            if (entity != null && (entity.lastKnownDexStatus != newStatus || entity.lastKnownDexReason != newReason)) {
+            val entity = appDao.getAppByPackageName(app.packageName.value)
+            if (entity != null && (entity.lastKnownDexStatus != newStatus.value || entity.lastKnownDexReason != newReason.value)) {
                 appDao.insertApp(
                     entity.copy(
-                        lastKnownDexStatus = newStatus,
-                        lastKnownDexReason = newReason,
+                        lastKnownDexStatus = newStatus.value,
+                        lastKnownDexReason = newReason.value,
                         statusChangeTimestamp = if (changed) now else entity.statusChangeTimestamp
                     )
                 )
@@ -247,22 +260,22 @@ class AppRepository(
      * Executes compiler mode via Shizuku and returns the refreshed dexopt state directly
      * so callers avoid redundant second queries.
      */
-    suspend fun compileApp(packageName: String, mode: String): Result<CompileOutcome> = withContext(Dispatchers.IO) {
+    suspend fun compileApp(packageName: PackageName, mode: CompileModeId): Result<CompileOutcome> = withContext(Dispatchers.IO) {
         val result = DexManager.compilePackage(packageName, mode)
         if (result.isSuccess) {
             val now = System.currentTimeMillis()
             val state = DexManager.getDexoptState(packageName)
-            val newStatus = state?.status ?: mode
-            val newReason = state?.reason ?: "cmdline"
+            val newStatus = state?.status ?: DexStatus(mode.value)
+            val newReason = state?.reason ?: DexReason.Cmdline
 
             dbMutex.withLock {
-                val entity = appDao.getAppByPackageName(packageName)
+                val entity = appDao.getAppByPackageName(packageName.value)
                 if (entity != null) {
-                    val changed = entity.lastKnownDexStatus != newStatus
+                    val changed = entity.lastKnownDexStatus != newStatus.value
                     appDao.insertApp(
                         entity.copy(
-                            lastKnownDexStatus = newStatus,
-                            lastKnownDexReason = newReason,
+                            lastKnownDexStatus = newStatus.value,
+                            lastKnownDexReason = newReason.value,
                             lastCompilationTimestamp = now,
                             statusChangeTimestamp = if (changed) now else entity.statusChangeTimestamp
                         )

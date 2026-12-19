@@ -28,6 +28,7 @@ import coil.compose.AsyncImage
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
 import com.wrick.dexor.model.COMPILE_MODES
+import com.wrick.dexor.model.CompileModeId
 import com.wrick.dexor.model.InstallSource
 import com.wrick.dexor.ui.theme.DexorCodeFont
 import com.wrick.dexor.ui.theme.DexorDimensions
@@ -45,14 +46,14 @@ fun AppDetailScreen(
     isShizukuReady: Boolean = true,
     onRequestPermission: () -> Unit = {},
     onBack: () -> Unit,
-    onCompile: (String) -> Unit,
+    onCompile: (CompileModeId) -> Unit,
     showBackButton: Boolean = true,
     snackbarHostState: SnackbarHostState? = null
 ) {
     BackHandler(enabled = showBackButton, onBack = onBack)
 
     val context = LocalContext.current
-    var selectedModeId by remember(app.packageName) { mutableStateOf("space") }
+    var selectedModeId by remember(app.packageName) { mutableStateOf(CompileModeId.Space) }
     var showFilterDialog by remember { mutableStateOf(false) }
 
     if (showFilterDialog) {
@@ -177,7 +178,7 @@ fun AppDetailScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = app.packageName,
+                            text = app.packageName.value,
                             maxLines = 1,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = DexorCodeFont),
                             color = Color(0xFF90A4AE)
@@ -236,7 +237,7 @@ fun AppDetailScreen(
                                     color = Color(0xFF90A4AE)
                                 )
                                 Text(
-                                    selectedModeId,
+                                    selectedModeId.value,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF90CAF9)
@@ -341,7 +342,7 @@ fun AppDetailScreen(
                             )
                             Spacer(Modifier.height(DexorDimensions.spaceExtraSmall))
                             Text(
-                                app.packageName,
+                                app.packageName.value,
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = DexorCodeFont),
                                 color = Color(0xFF90A4AE)
                             )
@@ -398,8 +399,8 @@ fun AppDetailScreen(
                     ) {
                         MetricCard(
                             label = "DEX FILTER",
-                            value = app.dexStatus,
-                            color = when (app.dexStatus.lowercase()) {
+                            value = app.dexStatus.value,
+                            color = when (app.dexStatus.value.lowercase()) {
                                 "speed", "speed-profile" -> Color(0xFF2E7D32)
                                 "everything" -> Color(0xFF1565C0)
                                 "space" -> Color(0xFFF57F17)
@@ -411,7 +412,7 @@ fun AppDetailScreen(
                         )
                         MetricCard(
                             label = "TRIGGER REASON",
-                            value = app.dexReason,
+                            value = app.dexReason.value,
                             color = Color(0xFF263238),
                             modifier = Modifier.weight(1f)
                         )

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.wrick.dexor.R
 import com.wrick.dexor.model.AppInfo
+import com.wrick.dexor.model.DexStatus
 import com.wrick.dexor.model.InstallSource
 import com.wrick.dexor.ui.theme.DexorCodeFont
 import com.wrick.dexor.ui.theme.DexorDimensions
@@ -94,7 +95,7 @@ fun AppListItem(
 
             // Row 2: Package name with JetBrains Mono monospace font
             Text(
-                text = app.packageName,
+                text = app.packageName.value,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = DexorCodeFont),
                 color = Color(0xFF90A4AE),
                 maxLines = 1,
@@ -108,8 +109,8 @@ fun AppListItem(
                 horizontalArrangement = Arrangement.spacedBy(DexorDimensions.spaceSmall),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusChip(text = app.dexStatus, color = statusColor(app.dexStatus))
-                StatusChip(text = app.dexReason, color = Color(0xFF263238))
+                StatusChip(text = app.dexStatus.value, color = statusColor(app.dexStatus))
+                StatusChip(text = app.dexReason.value, color = Color(0xFF263238))
                 if (app.source == InstallSource.GOOGLE_PLAY) {
                     Box(
                         modifier = Modifier
@@ -149,7 +150,7 @@ fun StatusChip(
     )
 }
 
-private fun statusColor(status: String): Color = when (status.lowercase()) {
+private fun statusColor(status: DexStatus): Color = when (status.value.lowercase()) {
     "speed", "speed-profile" -> Color(0xFF2E7D32)
     "everything" -> Color(0xFF1565C0)
     "verify" -> Color(0xFFE65100)

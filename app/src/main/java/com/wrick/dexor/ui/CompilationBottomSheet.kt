@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wrick.dexor.model.COMPILE_MODES
+import com.wrick.dexor.model.CompileModeId
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -16,7 +17,7 @@ fun CompilationBottomSheet(
     appName: String?,
     batchCount: Int = 0,
     onDismissRequest: () -> Unit,
-    onCompileModeSelected: (String) -> Unit
+    onCompileModeSelected: (CompileModeId) -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,

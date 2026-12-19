@@ -21,7 +21,7 @@ enum class ShizukuState {
 }
 
 data class CompileMode(
-    val id: String,
+    val id: CompileModeId,
     val label: String,
     val description: String,
     val estimatedSecondsPerApp: Int
@@ -29,25 +29,25 @@ data class CompileMode(
 
 val COMPILE_MODES = listOf(
     CompileMode(
-        id = "verify",
+        id = CompileModeId.Verify,
         label = "verify",
         description = "Completely clears all native code binaries. Frees up maximum storage space. Reverts the app to the raw JIT interpreter.",
         estimatedSecondsPerApp = 5
     ),
     CompileMode(
-        id = "space",
+        id = CompileModeId.Space,
         label = "space",
         description = "Compiles only core initialization methods. Optimizes for the lowest possible storage footprint while ensuring stable app boot times.",
         estimatedSecondsPerApp = 15
     ),
     CompileMode(
-        id = "speed",
+        id = CompileModeId.Speed,
         label = "speed",
         description = "Force-compiles all accessible app methods into native machine code. Maximizes runtime smoothness and eliminates micro-stutters (ideal for gaming).",
         estimatedSecondsPerApp = 30
     ),
     CompileMode(
-        id = "everything",
+        id = CompileModeId.Everything,
         label = "everything",
         description = "Compiles all code and resolves all class architecture references. Provides maximum possible deep optimization but uses the most storage space.",
         estimatedSecondsPerApp = 60
@@ -57,10 +57,10 @@ val COMPILE_MODES = listOf(
 @Immutable
 data class AppInfo(
     val name: String,
-    val packageName: String,
+    val packageName: PackageName,
     val source: InstallSource,
-    val dexStatus: String,
-    val dexReason: String,
+    val dexStatus: DexStatus,
+    val dexReason: DexReason,
     val lastUpdateTime: Long,
     val lastStatusChangeTime: Long? = null,
     val lastCompilationTime: Long? = null,
